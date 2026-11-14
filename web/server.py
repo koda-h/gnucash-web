@@ -948,9 +948,9 @@ class Book:
     def _load_mf_import(self):
         data = self._read_json(self._mf_import_path(), None)
         if data is None:
-            return {"inst": {}, "cat": {}, "desc": {}, "ids": []}
+            return {"inst": {}, "cat": {}, "desc": {}, "ids": [], "skip": []}
         return {"inst": data.get("inst") or {}, "cat": data.get("cat") or {}, "desc": data.get("desc") or {},
-                "ids": data.get("ids") or []}
+                "ids": data.get("ids") or [], "skip": data.get("skip") or []}
 
     def _save_mf_import(self, data):
         self._write_json_atomic(self._mf_import_path(), data)
@@ -963,7 +963,7 @@ class Book:
     def mf_import_ids(self):
         with self._mf_lock:
             d = self._load_mf_import()
-        return {"ids": d["ids"]}
+        return {"ids": d["ids"], "skip": d["skip"]}
 
     def mf_set_mapping(self, kind, key, account_guid):
         """保有金融機関（inst）・カテゴリ（cat）・内容（desc、保有金融機関+内容の完全一致）
@@ -992,6 +992,30 @@ class Book:
             d = self._load_mf_import()
             d[kind].pop(key, None)
             self._save_mf_import(d)
+        return {"ok": True}
+
+    def mf_set_skip(self, csv_id):
+        """CSVの行（ID）を取り込み対象から除外する。科目の割り当て状況（保留・新規）に
+        関わらず、取り込み済みIDとは別にこのIDを記録し、buildCommitItems（フロント側）が
+        取り込み対象から外す。"""
+        if not csv_id or not isinstance(csv_id, str):
+            raise ApiError(400, "IDが正しくありません")
+        with self._mf_lock:
+            d = self._load_mf_import()
+            if csv_id not in d["skip"]:
+                d["skip"] = sorted({*d["skip"], csv_id})
+                self._save_mf_import(d)
+        return {"ok": True}
+
+    def mf_unset_skip(self, csv_id):
+        """mf_set_skip を取り消し、再び取り込み対象に戻す。"""
+        if not csv_id or not isinstance(csv_id, str):
+            raise ApiError(400, "IDが正しくありません")
+        with self._mf_lock:
+            d = self._load_mf_import()
+            if csv_id in d["skip"]:
+                d["skip"] = [i for i in d["skip"] if i != csv_id]
+                self._save_mf_import(d)
         return {"ok": True}
 
     def mf_import_commit(self, items):
@@ -1575,6 +1599,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, b.mf_delete_mapping(body.get("kind"), body.get("key")))
         if method == "GET" and p == "/api/mf-import/ids":
             return self._send(200, b.mf_import_ids())
+        if method == "POST" and p == "/api/mf-import/skip":
+            return self._send(200, b.mf_set_skip(self._body().get("id")))
+        if method == "DELETE" and p == "/api/mf-import/skip":
+            return self._send(200, b.mf_unset_skip(self._body().get("id")))
         if method == "POST" and p == "/api/mf-import/commit":
             return self._send(201, b.mf_import_commit(self._body().get("items")))
         if method == "GET" and p == "/api/mcp/resolve-account":
