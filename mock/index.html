@@ -507,6 +507,7 @@ form.busy{opacity:.6;pointer-events:none}
 .imp-tag.new{background:var(--pos-soft);color:var(--pos)}
 .imp-tag.pair{background:var(--accent-soft);color:var(--accent-text)}
 .imp-tag.pending{background:var(--flash);color:var(--warn)}
+.imp-tag.warn{background:var(--flash);color:var(--warn)}
 .imp-undo{height:auto;padding:1px 8px;font-size:11px;font-weight:500}
 .imp-status{display:flex;flex-direction:row;align-items:center;gap:4px}
 
@@ -1431,17 +1432,32 @@ function pairTransfers(rows){
   }
   return pairs;
 }
+// 日付＋金額（口座内の符号付き金額）から、重複チェック用のキーを作る
+const dateAmtKey = (date, amount) => `${date}|${amount}`;
+// 保有金融機関としてマッピング済みの科目それぞれについて、既存の記帳（register）から
+// 「日付＋金額」の組の集合を作る。CSVのID追跡とは別に、手入力済みの取引との重複候補を
+// 検出するために使う（口座ごとに1回ずつ取得するので、CSVの行数には依存しない）
+async function loadExistingByAccount(mappings){
+  const accts = [...new Set(Object.values(mappings.inst).filter(Boolean))];
+  const regs = await Promise.all(accts.map(id => api('GET', `/api/accounts/${id}/register`)));
+  const m = new Map();
+  accts.forEach((id, i) => m.set(id, new Set(regs[i].rows.map(r => dateAmtKey(r.date, r.amt)))));
+  return m;
+}
 // rows・マッピング・取り込み済みID から、各行に instAcct（自分の保有金融機関の科目）・
 // otherAcct（相手科目）を解決して付与する。相手科目の優先順位は
 // ①振替ペア成立ならその保有金融機関 ②「保有金融機関＋内容」（メモが入力されていればメモも含めて完全一致）
 // のマッピング（desc） ③大項目/中項目のマッピング（cat、①②が無い場合のグループ既定としてのフォールバック）
-function buildImportPlan(rows, mappings, importedIds){
+// dateAmountDup は「日付＋金額」が instAcct の既存記帳と一致する行の目印で、ID一致の dup とは別状態として
+// 持たせる。こちらは自動的には取り込み対象から外さず、確認用の警告表示のみに使う
+function buildImportPlan(rows, mappings, importedIds, existingByAccount){
   const pairs = pairTransfers(rows);
   const instCount = new Map(), instAmount = new Map(), catGroups = new Map();
   const bumpInst = (name, amount) => { instCount.set(name, (instCount.get(name) || 0) + 1); instAmount.set(name, amount); };
   const plan = rows.map((r, i) => {
     const dup = importedIds.has(r.id);
     const instAcct = mappings.inst[r.inst] || null;
+    const dateAmountDup = !!(instAcct && existingByAccount.get(instAcct)?.has(dateAmtKey(r.date, r.amount)));
     if (!instAcct) bumpInst(r.inst, r.amount);
     const pairIdx = pairs[i];
     let otherAcct, otherLabel, paired = false;
@@ -1471,7 +1487,7 @@ function buildImportPlan(rows, mappings, importedIds){
         s.count++; s.amount = r.amount;
       }
     }
-    return {...r, idx: i, dup, instAcct, otherAcct, otherLabel, paired, pairIdx, undo};
+    return {...r, idx: i, dup, dateAmountDup, instAcct, otherAcct, otherLabel, paired, pairIdx, undo};
   });
   return {
     plan,
@@ -1510,8 +1526,9 @@ async function handleImportFile(file){
     if (!rows.length) throw new Error('取り込める行がありません');
     const [mappings, idsRes] = await Promise.all([api('GET', '/api/import/mappings'), api('GET', '/api/import/ids')]);
     const importedSet = new Set(idsRes.ids);
-    const {plan, instUnmapped, catUnmapped} = buildImportPlan(rows, mappings, importedSet);
-    state.imp = {fileName: file.name, rows, mappings, importedSet, plan, instUnmapped, catUnmapped, result: null};
+    const existingByAccount = await loadExistingByAccount(mappings);
+    const {plan, instUnmapped, catUnmapped} = buildImportPlan(rows, mappings, importedSet, existingByAccount);
+    state.imp = {fileName: file.name, rows, mappings, importedSet, existingByAccount, plan, instUnmapped, catUnmapped, result: null};
   } catch (e) {
     state.imp = {fileName: file.name, error: e.message};
   }
@@ -1520,8 +1537,9 @@ async function handleImportFile(file){
 async function refreshImportPlan(){
   if (!state.imp?.rows) return;
   const mappings = await api('GET', '/api/import/mappings');
-  const {plan, instUnmapped, catUnmapped} = buildImportPlan(state.imp.rows, mappings, state.imp.importedSet);
-  state.imp = {...state.imp, mappings, plan, instUnmapped, catUnmapped};
+  const existingByAccount = await loadExistingByAccount(mappings);
+  const {plan, instUnmapped, catUnmapped} = buildImportPlan(state.imp.rows, mappings, state.imp.importedSet, existingByAccount);
+  state.imp = {...state.imp, mappings, existingByAccount, plan, instUnmapped, catUnmapped};
   render();
 }
 async function saveInstMapping(name, text){
@@ -1571,7 +1589,8 @@ async function commitImportPlan(){
     const res = await api('POST', '/api/import/commit', {items});
     const idsRes = await api('GET', '/api/import/ids');
     imp.importedSet = new Set(idsRes.ids);
-    imp.plan = buildImportPlan(imp.rows, imp.mappings, imp.importedSet).plan;
+    imp.existingByAccount = await loadExistingByAccount(imp.mappings);
+    imp.plan = buildImportPlan(imp.rows, imp.mappings, imp.importedSet, imp.existingByAccount).plan;
     await refresh();
     const pendingCount = imp.instUnmapped.reduce((n, u) => n + u.count, 0) + imp.catUnmapped.reduce((n, g) => n + g.count, 0);
     const notes = [dupCount ? `${dupCount}件は重複のためスキップ` : '', pendingCount ? `${pendingCount}件は科目未設定のため保留` : ''].filter(Boolean).join('、');
@@ -3294,6 +3313,7 @@ function renderImport(){
     const readyIds = new Set(buildCommitItems(imp.plan).flatMap(it => it.ids));
     const readyCount = imp.plan.filter(r => !r.dup && readyIds.has(r.id)).length;
     const pendingCount = newCount - readyCount;
+    const dateAmountDupCount = imp.plan.filter(r => !r.dup && r.dateAmountDup).length;
     if (imp.instUnmapped.length) {
       body += `
       <div class="imp-section">
@@ -3335,10 +3355,12 @@ function renderImport(){
         <span class="badge">取込可 ${readyCount} 件</span>
         ${pendingCount ? `<span class="badge">保留（科目未設定） ${pendingCount} 件</span>` : ''}
         ${dupCount ? `<span class="badge">重複（スキップ） ${dupCount} 件</span>` : ''}
+        ${dateAmountDupCount ? `<span class="badge">日付・金額が一致（要確認） ${dateAmountDupCount} 件</span>` : ''}
         <span class="spacer"></span>
         <button type="button" class="btn primary" id="impCommit" ${readyCount ? '' : 'disabled'}>取り込む</button>
       </div>
       ${pendingCount ? `<div class="hint" style="display:block;margin:0 20px 8px">科目が未設定の行は今回取り込まれません。上の「2.」「3.」で設定するか、後で改めて取り込めます。</div>` : ''}
+      ${dateAmountDupCount ? `<div class="hint" style="display:block;margin:0 20px 8px">日付・金額が既存の記帳と一致する行があります（CSVのIDとは別判定のため自動ではスキップされません）。内容をご確認のうえ取り込んでください。</div>` : ''}
       <div class="imp-grid imp-head"><span>日付</span><span>内容</span><span>口座</span><span>相手</span><span class="r">金額</span><span>状態</span></div>
       ${imp.plan.map(r => `<div class="imp-grid imp-row2 ${r.dup?'dup':''}">
           <span class="num">${esc(r.date)}</span>
@@ -3347,7 +3369,7 @@ function renderImport(){
           <span class="imp-tip" data-tip="${esc(r.otherAcct ? fullName(r.otherAcct) : r.otherLabel)}"><span class="c-acct">${r.otherAcct ? esc(fullName(r.otherAcct)) : `<span class="imp-tag">${esc(r.otherLabel)}</span>`}${r.paired ? ' <span class="imp-tag pair">振替ペア</span>' : ''}</span></span>
           <span class="r num ${r.amount<0?'neg':''}">${money(r.amount, bookCommodity())}</span>
           <span class="imp-status">${r.dup ? '<span class="imp-tag dup">重複</span>' : readyIds.has(r.id)
-            ? `<span class="imp-tag new">新規</span><button type="button" class="btn ghost imp-undo" data-row-unmap="${r.idx}" title="この行を解決した割り当てを取り消して未設定に戻します">取消</button>`
+            ? `<span class="imp-tag new">新規</span>${r.dateAmountDup ? ' <span class="imp-tag warn" title="日付・金額が既存の記帳と一致します">要確認</span>' : ''}<button type="button" class="btn ghost imp-undo" data-row-unmap="${r.idx}" title="この行を解決した割り当てを取り消して未設定に戻します">取消</button>`
             : '<span class="imp-tag pending">保留</span>'}</span>
         </div>`).join('')}`;
   }
