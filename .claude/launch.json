@@ -6,6 +6,12 @@
       "runtimeExecutable": "python3",
       "runtimeArgs": ["web/server.py", "data/gnucash.gnucash", "--write", "--port", "8765"],
       "port": 8765
+    },
+    {
+      "name": "mock",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": ["-m", "http.server", "8766", "--directory", "mock"],
+      "port": 8766
     }
   ]
 }
