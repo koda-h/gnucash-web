@@ -521,7 +521,7 @@ form.busy{opacity:.6;pointer-events:none}
 .imp-head{position:sticky;top:0;z-index:1;background:var(--surface);height:36px;font-size:12px;color:var(--muted);font-weight:500;border-bottom:1px solid var(--border)}
 .imp-row2{min-height:40px;border-bottom:1px solid var(--border);font-size:13px}
 .imp-row2.dup{opacity:.55}
-.imp-tag{display:inline-block;font-size:11px;padding:1px 7px;border-radius:999px;background:var(--surface-2);color:var(--muted)}
+.imp-tag{display:inline-block;white-space:nowrap;font-size:11px;padding:1px 7px;border-radius:999px;background:var(--surface-2);color:var(--muted)}
 .imp-tag.dup{background:var(--neg-soft);color:var(--neg)}
 .imp-tag.new{background:var(--pos-soft);color:var(--pos)}
 .imp-tag.pair{background:var(--accent-soft);color:var(--accent-text)}
@@ -3228,7 +3228,7 @@ function renderImport(){
           <span class="imp-tip" data-tip="${esc(r.otherAcct ? fullName(r.otherAcct) : r.otherLabel)}"><span class="c-acct">${r.otherAcct ? esc(fullName(r.otherAcct)) : `<span class="imp-tag">${esc(r.otherLabel)}</span>`}${r.paired ? ' <span class="imp-tag pair">振替ペア</span>' : ''}</span></span>
           <span class="r num ${r.amount<0?'neg':''}">${money(r.amount, bookCommodity())}</span>
           <span class="imp-status">${r.dup ? '<span class="imp-tag dup">重複</span>' : readyIds.has(r.id)
-            ? `<span class="imp-tag new">新規</span>${r.dateAmountDup ? ' <span class="imp-tag warn" title="日付・金額が既存の記帳と一致します">要確認</span>' : ''}<button type="button" class="btn ghost imp-undo" data-row-unmap="${r.idx}" title="この行を解決した割り当てを取り消して未設定に戻します">取消</button>`
+            ? `<span class="imp-tag new">新規</span>${r.dateAmountDup ? ' <span class="imp-tag warn" title="日付・金額が既存の記帳と一致します">確認</span>' : ''}<button type="button" class="btn ghost imp-undo" data-row-unmap="${r.idx}" title="この行を解決した割り当てを取り消して未設定に戻します">取消</button>`
             : '<span class="imp-tag pending">保留</span>'}</span>
         </div>`).join('')}`;
   }
