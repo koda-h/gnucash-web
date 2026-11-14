@@ -3394,7 +3394,7 @@ function renderImport(){
           <span class="r num ${r.amount<0?'neg':''}">${money(r.amount, bookCommodity())}</span>
           <span class="imp-status">${r.dup ? '<span class="imp-tag dup">重複</span>' : readyIds.has(r.id)
             ? `<span class="imp-tag new">新規</span>${r.dateAmountDup ? ' <span class="imp-tag warn" title="日付・金額が既存の記帳と一致します">確認</span>' : ''}<button type="button" class="btn ghost imp-undo" data-row-unmap="${r.idx}" title="この行を解決した割り当てを取り消して未設定に戻します">取消</button>`
-            : '<span class="imp-tag pending">保留</span>'}</span>
+            : `<span class="imp-tag pending">保留</span>${r.dateAmountDup ? ' <span class="imp-tag warn" title="日付・金額が既存の記帳と一致します">確認</span>' : ''}`}</span>
         </div>`).join('')}`;
   }
   body += `</div></div>`;
