@@ -473,6 +473,8 @@ form.busy{opacity:.6;pointer-events:none}
 .imp-map-row .lbl b{display:block;font-weight:500;color:var(--text)}
 .imp-map-row .lbl span{color:var(--faint);font-size:12px}
 .imp-map-row .f{width:240px;flex:none}
+.imp-mapped-list{margin-top:4px;padding-top:4px;border-top:1px dashed var(--border)}
+.imp-map-row-mapped .lbl b{color:var(--muted);font-weight:500}
 .imp-cat-group{padding:10px 0;border-bottom:1px solid var(--border)}
 .imp-cat-group:last-child{border-bottom:0}
 .imp-cat-group > .imp-map-row{border-bottom:0;padding:4px 0}
@@ -1452,13 +1454,14 @@ async function loadExistingByAccount(mappings){
 // 持たせる。こちらは自動的には取り込み対象から外さず、確認用の警告表示のみに使う
 function buildImportPlan(rows, mappings, importedIds, existingByAccount){
   const pairs = pairTransfers(rows);
-  const instCount = new Map(), instAmount = new Map(), catGroups = new Map();
+  const instCount = new Map(), instAmount = new Map(), catGroups = new Map(), instMappedCount = new Map();
   const bumpInst = (name, amount) => { instCount.set(name, (instCount.get(name) || 0) + 1); instAmount.set(name, amount); };
   const plan = rows.map((r, i) => {
     const dup = importedIds.has(r.id);
     const instAcct = mappings.inst[r.inst] || null;
     const dateAmountDup = !!(instAcct && existingByAccount.get(instAcct)?.has(dateAmtKey(r.date, r.amount)));
     if (!instAcct) bumpInst(r.inst, r.amount);
+    else instMappedCount.set(r.inst, (instMappedCount.get(r.inst) || 0) + 1);
     const pairIdx = pairs[i];
     let otherAcct, otherLabel, paired = false;
     const undo = [];
@@ -1492,6 +1495,7 @@ function buildImportPlan(rows, mappings, importedIds, existingByAccount){
   return {
     plan,
     instUnmapped: [...instCount.entries()].map(([name, count]) => ({name, count, amount: count === 1 ? instAmount.get(name) : null})),
+    instMapped: [...instMappedCount.entries()].map(([name, count]) => ({name, count, account: mappings.inst[name]})),
     catUnmapped: [...catGroups.values()].map(g => ({...g, subs: [...g.subs.values()].sort((a, b) => b.count - a.count)})),
   };
 }
@@ -1527,8 +1531,8 @@ async function handleImportFile(file){
     const [mappings, idsRes] = await Promise.all([api('GET', '/api/import/mappings'), api('GET', '/api/import/ids')]);
     const importedSet = new Set(idsRes.ids);
     const existingByAccount = await loadExistingByAccount(mappings);
-    const {plan, instUnmapped, catUnmapped} = buildImportPlan(rows, mappings, importedSet, existingByAccount);
-    state.imp = {fileName: file.name, rows, mappings, importedSet, existingByAccount, plan, instUnmapped, catUnmapped, result: null};
+    const {plan, instUnmapped, instMapped, catUnmapped} = buildImportPlan(rows, mappings, importedSet, existingByAccount);
+    state.imp = {fileName: file.name, rows, mappings, importedSet, existingByAccount, plan, instUnmapped, instMapped, catUnmapped, result: null};
   } catch (e) {
     state.imp = {fileName: file.name, error: e.message};
   }
@@ -1538,8 +1542,8 @@ async function refreshImportPlan(){
   if (!state.imp?.rows) return;
   const mappings = await api('GET', '/api/import/mappings');
   const existingByAccount = await loadExistingByAccount(mappings);
-  const {plan, instUnmapped, catUnmapped} = buildImportPlan(state.imp.rows, mappings, state.imp.importedSet, existingByAccount);
-  state.imp = {...state.imp, mappings, existingByAccount, plan, instUnmapped, catUnmapped};
+  const {plan, instUnmapped, instMapped, catUnmapped} = buildImportPlan(state.imp.rows, mappings, state.imp.importedSet, existingByAccount);
+  state.imp = {...state.imp, mappings, existingByAccount, plan, instUnmapped, instMapped, catUnmapped};
   render();
 }
 async function saveInstMapping(name, text){
@@ -1549,6 +1553,18 @@ async function saveInstMapping(name, text){
     await api('POST', '/api/import/mappings', {kind: 'inst', key: name, account: acct});
     if (state.imp?.drafts) delete state.imp.drafts['inst:' + name];
     await refreshImportPlan();
+  } catch (e) { toast(e.message); }
+}
+// 既に設定済みの「保有金融機関 → 勘定科目」を未設定に戻す（「2.」の設定済み一覧の「リセット」ボタン用）。
+// 誤操作対策として、トーストの「元に戻す」で同じ割り当てを即座にやり直せるようにしておく
+async function resetInstMapping(name, account){
+  try {
+    await api('DELETE', '/api/import/mappings', {kind: 'inst', key: name});
+    await refreshImportPlan();
+    toast(`「${name}」の割り当てをリセットしました`, async () => {
+      await api('POST', '/api/import/mappings', {kind: 'inst', key: name, account});
+      await refreshImportPlan();
+    });
   } catch (e) { toast(e.message); }
 }
 // 「新規」になった行の「取消」ボタン用。その行を解決したマッピング（保有金融機関・内容・カテゴリ既定）を
@@ -3314,7 +3330,7 @@ function renderImport(){
     const readyCount = imp.plan.filter(r => !r.dup && readyIds.has(r.id)).length;
     const pendingCount = newCount - readyCount;
     const dateAmountDupCount = imp.plan.filter(r => !r.dup && r.dateAmountDup).length;
-    if (imp.instUnmapped.length) {
+    if (imp.instUnmapped.length || imp.instMapped.length) {
       body += `
       <div class="imp-section">
         <h3>2. 保有金融機関 → 勘定科目</h3>
@@ -3324,6 +3340,14 @@ function renderImport(){
             <input class="f" placeholder="勘定科目を選択" list="acctListAll" autocomplete="off" value="${esc(imp.drafts?.['inst:' + u.name] || '')}">
             <button type="button" class="btn" data-map-save>保存</button>
           </div>`).join('')}
+        ${imp.instMapped.length ? `
+        <div class="imp-mapped-list">
+          ${imp.instMapped.map(u => `
+            <div class="imp-map-row imp-map-row-mapped">
+              <div class="lbl"><b>${esc(u.name)}</b><span>${u.count} 行 ・ ${esc(fullName(u.account))}</span></div>
+              <button type="button" class="btn ghost" data-reset-inst="${esc(u.name)}" data-reset-inst-acct="${esc(u.account)}" title="この保有金融機関の割り当てを未設定に戻します">リセット</button>
+            </div>`).join('')}
+        </div>` : ''}
       </div>`;
     }
     if (imp.catUnmapped.length) {
@@ -3732,6 +3756,8 @@ main.addEventListener('click', e => {
     if (row) return undoRowMapping(row.undo);
     return;
   }
+  const resetInst = t.closest('[data-reset-inst]');
+  if (resetInst) return resetInstMapping(resetInst.dataset.resetInst, resetInst.dataset.resetInstAcct);
   if (t.closest('#statsAddAcct')) return addStatsAccount();
   if (t.closest('#aiOverview')) return askAiOverview();
   if (t.closest('#aiClear')) { clearAiConversation(); return; }
