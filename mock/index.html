@@ -72,6 +72,18 @@ input,textarea{font-size:16px}
    ブラウザが visualViewport をずらす瞬間と、ここでの反映にタイムラグがあるほど
    入力欄が一瞬おかしな位置に見えてしまうため、transition は付けず即座に反映する */
 .app{position:fixed;left:0;width:100%;top:0;display:grid;grid-template-columns:340px 1fr;height:100vh;height:100dvh;height:var(--app-h, 100dvh)}
+/* 勘定科目一覧の開閉トグル（サイドバーと本体の境界に浮かぶ丸ボタン）。モバイルの1カラム表示は別の仕組みで
+   画面を切り替えているため、このトグルはデスクトップ幅（820pxより広い）でのみ効かせる */
+.sidebar-toggle{position:absolute;top:18px;left:328px;z-index:5;width:24px;height:24px;border:1px solid var(--border);
+  border-radius:50%;background:var(--surface);color:var(--muted);display:grid;place-items:center;cursor:pointer;padding:0}
+.sidebar-toggle:hover{color:var(--text);background:var(--hover)}
+.sidebar-toggle svg{transition:transform .15s}
+@media (min-width: 821px){
+  .app.sidebar-collapsed{grid-template-columns:0 1fr}
+  .app.sidebar-collapsed .sidebar{min-width:0;overflow:hidden;border-right:0}
+  .app.sidebar-collapsed .sidebar-toggle{left:4px}
+  .app.sidebar-collapsed .sidebar-toggle svg{transform:rotate(180deg)}
+}
 
 /* ---------- Sidebar ---------- */
 .sidebar{border-right:1px solid var(--border);background:var(--surface);display:flex;flex-direction:column;min-height:0}
@@ -418,6 +430,7 @@ form[data-form="rnew"]:not(.open) .composer-title{margin-bottom:0;color:var(--ac
   .main{display:none}
   .app.show-main .sidebar{display:none}
   .app.show-main .main{display:flex}
+  .sidebar-toggle{display:none}
   .back{display:inline-block}
   .header{padding:16px 16px 12px}
   .toolbar{padding:0 16px 12px}
@@ -625,6 +638,9 @@ try {
 <body>
 <div class="auth-screen" id="authScreen" hidden></div>
 <div class="app" id="app">
+  <button type="button" class="sidebar-toggle" id="sidebarToggle" title="勘定科目一覧を開閉" aria-label="勘定科目一覧を開閉">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></svg>
+  </button>
   <aside class="sidebar">
     <div class="brand">
       <div class="logo">G</div>
@@ -752,6 +768,7 @@ const state = {
   search: null, // 取引検索画面の状態 {q, rows}。null = まだ開いていない
   ai: null,     // AI分析画面の状態 {status, period, range, messages, loading, context}。null = まだ開いていない
   showMonthHeaders: true, // 登録簿の月の区切り（見出し＋月合計）を表示するか。設定は localStorage に保存
+  sidebarCollapsed: false, // 勘定科目一覧（サイドバー）を閉じているか。設定は localStorage に保存
   aiIncludeTxDetails: false, // AI分析：取引の説明・メモも送信するか（既定オフ）。設定は localStorage に保存
   theme: 'system', // 配色（light/dark/system）。設定は localStorage に保存
 };
@@ -759,6 +776,12 @@ try { state.showMonthHeaders = localStorage.getItem('showMonthHeaders') !== '0';
 function setShowMonthHeaders(v){
   state.showMonthHeaders = v;
   try { localStorage.setItem('showMonthHeaders', v ? '1' : '0'); } catch (e) {}
+}
+try { state.sidebarCollapsed = localStorage.getItem('sidebarCollapsed') === '1'; } catch (e) {}
+function setSidebarCollapsed(v){
+  state.sidebarCollapsed = v;
+  try { localStorage.setItem('sidebarCollapsed', v ? '1' : '0'); } catch (e) {}
+  app.classList.toggle('sidebar-collapsed', v);
 }
 try { state.theme = localStorage.getItem('theme') || 'system'; } catch (e) {}
 function setTheme(v){
@@ -3565,6 +3588,8 @@ async function quickfillPair(form){
 
 /* ---------- イベント ---------- */
 const app = document.getElementById('app');
+if (state.sidebarCollapsed) app.classList.add('sidebar-collapsed');
+document.getElementById('sidebarToggle').onclick = () => setSidebarCollapsed(!state.sidebarCollapsed);
 async function select(id, {repRange = null, repLabel = ''} = {}){
   if (!A[id]) return;
   state.view = 'account';
